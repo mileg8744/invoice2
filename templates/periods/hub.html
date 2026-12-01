@@ -10,8 +10,21 @@
     {% for card in cards %}
     <a class="period-card {% if card.empty %}is-empty{% endif %}{% if current_user.role != 'admin' %} period-card-simple{% endif %}" href="{{ card.url }}">
       {% if current_user.role == 'admin' %}
-      <div class="period-card-kicker">{{ t('half_' ~ card.half) }}</div>
-      <div class="period-card-title">{{ card.label }}</div>
+      <div class="period-card-title">{{ t('half_' ~ card.half) }}</div>
+      {% if kind == 'invoices' %}
+      <div class="period-card-metrics">
+        <div class="period-card-metric">
+          <div class="period-card-metric-label">{{ t('period_billed') }}</div>
+          <div class="period-card-metric-value">KRW {{ card.total_krw | krw }}</div>
+          <div class="period-card-metric-sub">USD {{ card.usd | fx }}{% if card.eur %} · EUR {{ card.eur | fx }}{% endif %}</div>
+        </div>
+        <div class="period-card-metric">
+          <div class="period-card-metric-label">{{ t('ack_status') }}</div>
+          <div class="period-card-metric-value">{{ card.ack_entities }} <span class="slash">/</span> {{ card.ack_total }}</div>
+          <div class="period-card-metric-sub">{{ t('period_ack_done') }}</div>
+        </div>
+      </div>
+      {% endif %}
       <div class="period-card-stats">
         <div>{{ t('period_training_count').replace('{n}', card.training_count|string) }}</div>
         <div>{{ t('period_learner_count').replace('{n}', card.learner_count|string) }}</div>

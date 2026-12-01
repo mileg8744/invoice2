@@ -273,8 +273,7 @@ def create_app():
         return wrapper
 
     def home_endpoint(user=None):
-        u = user or current_user()
-        return "dashboard" if u and u.role == "admin" else "invoices"
+        return "invoices"
 
     def admin_required(fn):
         @wraps(fn)
@@ -1029,35 +1028,7 @@ def create_app():
     @app.route("/dashboard")
     @login_required
     def dashboard():
-        db = Session()
-        user = current_user()
-        if user.role != "admin":
-            return redirect(url_for("invoices"))
-        year = request.args.get("year", type=int) or date.today().year
-        if "half" in request.args:
-            half = request.args.get("half", type=int)
-        else:
-            half = half_from_date(date.today())
-        stats = dashboard_stats(db, user, year, half)
-        years = [y for y in range(date.today().year - 3, date.today().year + 2)]
-        if half in (1, 2):
-            pstart, pend = half_bounds(year, half)
-            training_count = (
-                db.query(Training)
-                .filter(Training.start_date >= pstart, Training.start_date <= pend)
-                .count()
-            )
-        else:
-            training_count = db.query(Training).count()
-        return render_template(
-            "dashboard.html",
-            stats=stats,
-            year=year,
-            half=half,
-            years=years,
-            training_count=training_count,
-            sub_count=db.query(Subsidiary).count(),
-        )
+        return redirect(url_for("invoices"))
 
     @app.route("/settings/stamp", methods=["POST"])
     @admin_required
@@ -1673,10 +1644,25 @@ def create_app():
         inv_q = db.query(Invoice).filter(Invoice.year == year, Invoice.half == half)
         if user.role != "admin":
             inv_q = inv_q.filter(Invoice.subsidiary_id == user.subsidiary_id)
+        invoices = inv_q.all()
+        non_draft = [i for i in invoices if i.status != "draft"]
+        issued = [i for i in invoices if i.status in ("issued", "acknowledged", "paid")]
+        by_sub = {}
+        for inv in issued:
+            by_sub.setdefault(inv.subsidiary_id, []).append(inv)
+        ack_entities = 0
+        for items in by_sub.values():
+            if not any(i.status == "issued" for i in items):
+                ack_entities += 1
         return {
             "training_count": len(trains),
             "learner_count": sum(training_headcount(tr) for tr in trains),
-            "invoice_count": inv_q.count(),
+            "invoice_count": len(invoices),
+            "total_krw": sum((i.amount_krw or 0) for i in non_draft),
+            "usd": sum(float(i.amount_fx or 0) for i in non_draft if i.currency == "USD"),
+            "eur": sum(float(i.amount_fx or 0) for i in non_draft if i.currency == "EUR"),
+            "ack_entities": ack_entities,
+            "ack_total": len(by_sub),
         }
 
     def unassigned_invoice_count(db, user):
@@ -3589,43 +3575,6 @@ def create_app():
         path = PDF_DIR / f"{row.invoice_no}{suffix}.pptx"
         generate_invoice_ppt(row, path, show_bank=show_bank)
         return send_invoice_download(path, f"{row.invoice_no}.pptx")
-
-    @app.route("/invoices/template")
-    @admin_required
-    def invoice_template():
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "invoices"
-        ws.append(["교육명", "교육일정", "교육담당자명", "법인코드", "학습자 이름", "원화 교육비"])
-        ws.append(
-            [
-                "POSCO Group Leadership Program",
-                "2026-03-02 ~ 2026-03-06",
-                "Kim Minjun",
-                "02VN01",
-                "Nguyen Van A",
-                1500000,
-            ]
-        )
-        ws.append(
-            [
-                "POSCO Group Leadership Program",
-                "2026-03-02 ~ 2026-03-06",
-                "Kim Minjun",
-                "02VN01",
-                "Tran Thi B",
-                1500000,
-            ]
-        )
-        bio = BytesIO()
-        wb.save(bio)
-        bio.seek(0)
-        return send_file(
-            bio,
-            as_attachment=True,
-            download_name="invoice_upload_template.xlsx",
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
 
     @app.route("/invoices/upload", methods=["POST"])
     @admin_required
