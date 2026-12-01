@@ -19,22 +19,6 @@
     <a class="btn btn-navy" href="{{ url_for('invoice_new_period', year=period.year, half=period.half) }}"><i class="bi bi-plus"></i> {{ t('create_invoice') }}</a>
   </div>
 </div>
-<div class="card-panel mb-3">
-  <form class="upload-inline wrap" method="post" action="{{ url_for('invoice_upload') }}" enctype="multipart/form-data">
-    <input type="hidden" name="year" value="{{ period.year }}">
-    <input type="hidden" name="half" value="{{ period.half }}">
-    <strong>{{ t('bulk_invoice') }}</strong>
-    <span class="muted">{{ t('group_note') }}</span>
-    <select class="form-select" name="currency" style="max-width:110px">
-      <option value="USD" {% if fx_currency != 'EUR' %}selected{% endif %}>USD</option>
-      <option value="EUR" {% if fx_currency == 'EUR' %}selected{% endif %}>EUR</option>
-    </select>
-    <input class="form-control" style="max-width:140px" type="number" step="0.01" min="0.01" name="exchange_rate" value="{{ fx_rate or '' }}" placeholder="{{ t('rate') }}" required>
-    <input class="form-control" style="max-width:160px" type="date" name="rate_date" value="{{ fx_rate_date or today }}" required>
-    <input class="form-control" type="file" name="file" accept=".xlsx,.xls,.csv" required>
-    <button class="btn btn-navy" type="submit">{{ t('upload') }}</button>
-  </form>
-</div>
 {% endif %}
 
 <form class="filter-bar" method="get" data-entity-picker>

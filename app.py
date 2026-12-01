@@ -546,16 +546,6 @@ def create_app():
                 return mapping[k]
         return ""
 
-    def parse_period(raw, start=None, end=None):
-        if start and end:
-            return _as_date(start), _as_date(end)
-        text = str(raw or "").strip()
-        parts = re.split(r"\s*(?:~|to|-|–|—)\s*", text)
-        if len(parts) >= 2 and parts[0] and parts[1]:
-            return _as_date(parts[0]), _as_date(parts[1])
-        d = _as_date(text) if text else date.today()
-        return d, d
-
     def _as_date(value):
         if isinstance(value, datetime):
             return value.date()
@@ -2489,7 +2479,6 @@ def create_app():
         q = filtered_invoices(db, user, year=year, half=half)
         rows = q.all()
         subs = db.query(Subsidiary).order_by(Subsidiary.code).all() if user.role == "admin" else []
-        extras = training_form_extras(db) if user.role == "admin" else {}
         entity_opts = subsidiary_filter_options(db) if user.role == "admin" else {}
         ctx = period_ctx(year, half, "invoices")
         return render_template(
@@ -2511,7 +2500,6 @@ def create_app():
                 "countries": entity_opts.get("countries", []),
             },
             **ctx,
-            **extras,
         )
 
     @app.route("/invoices/export")
@@ -3575,117 +3563,6 @@ def create_app():
         path = PDF_DIR / f"{row.invoice_no}{suffix}.pptx"
         generate_invoice_ppt(row, path, show_bank=show_bank)
         return send_invoice_download(path, f"{row.invoice_no}.pptx")
-
-    @app.route("/invoices/upload", methods=["POST"])
-    @admin_required
-    def invoice_upload():
-        db = Session()
-        f = request.files.get("file")
-        period_year = request.form.get("year", type=int)
-        period_half = request.form.get("half", type=int)
-        back = (
-            url_for("invoices_period", year=period_year, half=period_half)
-            if period_year and period_half in (1, 2)
-            else url_for("invoices")
-        )
-        if not f or not allowed_file(f.filename):
-            flash(t("invalid_file"), "danger")
-            return redirect(back)
-        currency = (request.form.get("currency") or "USD").upper()
-        if currency not in ("USD", "EUR"):
-            currency = "USD"
-        rate = _as_rate(request.form.get("exchange_rate") or 0)
-        rate_date = _as_date(request.form.get("rate_date") or date.today())
-        if rate <= 0:
-            flash(t("required"), "danger")
-            return redirect(back)
-        try:
-            rows = load_table(f)
-        except Exception:
-            flash(t("upload_fail"), "danger")
-            return redirect(back)
-
-        groups = {}
-        errors = 0
-        for row in rows:
-            try:
-                code = str(norm_key(row, "법인코드", "subsidiary_code", "code")).strip().upper()
-                title = str(norm_key(row, "교육명", "education_name", "title")).strip()
-                instructor = str(norm_key(row, "교육담당자명", "instructor")).strip()
-                learner = str(norm_key(row, "학습자 이름", "learner_name", "learner")).strip()
-                unit = _as_money(norm_key(row, "원화 교육비", "unit_price_krw", "amount_krw"))
-                period_raw = norm_key(row, "교육일정", "period")
-                start = _as_date(norm_key(row, "period_start", "start_date")) if norm_key(row, "period_start", "start_date") else None
-                end = _as_date(norm_key(row, "period_end", "end_date")) if norm_key(row, "period_end", "end_date") else None
-                ps, pe = parse_period(period_raw, start, end)
-                if not code or not title or unit <= 0:
-                    errors += 1
-                    continue
-                key = (code, title, ps.isoformat(), pe.isoformat())
-                groups.setdefault(
-                    key,
-                    {"instructor": instructor, "items": []},
-                )
-                if instructor:
-                    groups[key]["instructor"] = instructor
-                groups[key]["items"].append({"learner": learner, "unit": unit})
-            except Exception:
-                errors += 1
-
-        created = 0
-        for (code, title, ps, pe), payload in groups.items():
-            sub = db.query(Subsidiary).filter_by(code=code).first()
-            if not sub:
-                errors += 1
-                continue
-            period_start = _as_date(ps)
-            period_end = _as_date(pe)
-            year = period_start.year
-            half = half_from_date(period_start)
-            if period_year and period_half in (1, 2) and (year != period_year or half != period_half):
-                errors += 1
-                continue
-            inv_no, seq = next_invoice_no(db, year, half)
-            inv = Invoice(
-                invoice_no=inv_no,
-                year=year,
-                half=half,
-                seq=seq,
-                subsidiary_id=sub.id,
-                education_name=title,
-                period_start=period_start,
-                period_end=period_end,
-                instructor=payload["instructor"],
-                qty=0,
-                unit_price_krw=0,
-                amount_krw=0,
-                currency=currency,
-                exchange_rate=rate,
-                rate_date=rate_date,
-                amount_fx=0,
-                vat_rate=0,
-                status="draft",
-                document_date=date.today(),
-            )
-            for item in payload["items"]:
-                unit = item["unit"]
-                inv.items.append(
-                    InvoiceItem(
-                        learner_name=item["learner"],
-                        description=title,
-                        qty=1,
-                        unit_price_krw=unit,
-                        amount_krw=unit,
-                    )
-                )
-            apply_invoice_totals(inv)
-            db.add(inv)
-            db.flush()
-            log_action(db, "invoice", inv.invoice_no, "BULK_CREATE", f"{code} {title}")
-            created += 1
-        db.commit()
-        flash(f"{t('upload_ok')} · {t('created_n')} {created} / {t('errors')} {errors}", "success")
-        return redirect(back)
 
     @app.route("/collections")
     @admin_required
