@@ -308,6 +308,7 @@ def create_app():
             "mail_from": mail_from,
             "audit_action_label": audit_action_label,
             "invoice_show_bank": bool(getattr(Config, "INVOICE_SHOW_BANK", True)),
+            "show_krw": bool(user and user.role == "admin"),
         }
 
     @app.template_filter("krw")
@@ -902,6 +903,8 @@ def create_app():
         usd = sum(float(i.amount_fx) for i in invoices if i.currency == "USD")
         eur = sum(float(i.amount_fx) for i in invoices if i.currency == "EUR")
         paid_krw = sum(i.amount_krw for i in invoices if i.status == "paid")
+        paid_usd = sum(float(i.amount_fx) for i in invoices if i.status == "paid" and i.currency == "USD")
+        paid_eur = sum(float(i.amount_fx) for i in invoices if i.status == "paid" and i.currency == "EUR")
 
         issued = [i for i in invoices if i.status in ("issued", "acknowledged", "paid")]
         by_sub = {}
@@ -941,6 +944,8 @@ def create_app():
             "usd": usd,
             "eur": eur,
             "paid_krw": paid_krw,
+            "paid_usd": paid_usd,
+            "paid_eur": paid_eur,
             "ack_entities": ack_entities,
             "pending_entities": pending_entities,
             "no_invoice": no_invoice,
@@ -2517,21 +2522,24 @@ def create_app():
         rows = filtered_invoices(db, user).all()
         buf = StringIO()
         w = csv.writer(buf)
-        w.writerow(
+        include_krw = user.role == "admin"
+        headers = [
+            "invoice_no",
+            "year",
+            "half",
+            "status",
+            "entity_code",
+            "entity_name_en",
+            "education_name",
+            "period_start",
+            "period_end",
+            "instructor",
+            "qty",
+        ]
+        if include_krw:
+            headers.extend(["unit_price_krw", "amount_krw"])
+        headers.extend(
             [
-                "invoice_no",
-                "year",
-                "half",
-                "status",
-                "entity_code",
-                "entity_name_en",
-                "education_name",
-                "period_start",
-                "period_end",
-                "instructor",
-                "qty",
-                "unit_price_krw",
-                "amount_krw",
                 "currency",
                 "exchange_rate",
                 "rate_date",
@@ -2546,22 +2554,25 @@ def create_app():
                 "updated_at",
             ]
         )
+        w.writerow(headers)
         for i in rows:
-            w.writerow(
+            values = [
+                i.invoice_no,
+                i.year,
+                f"{i.half:02d}",
+                i.status,
+                i.subsidiary.code,
+                i.subsidiary.name_en,
+                i.education_name,
+                i.period_start.strftime("%Y-%m-%d"),
+                i.period_end.strftime("%Y-%m-%d"),
+                i.instructor,
+                i.qty,
+            ]
+            if include_krw:
+                values.extend([i.unit_price_krw, i.amount_krw])
+            values.extend(
                 [
-                    i.invoice_no,
-                    i.year,
-                    f"{i.half:02d}",
-                    i.status,
-                    i.subsidiary.code,
-                    i.subsidiary.name_en,
-                    i.education_name,
-                    i.period_start.strftime("%Y-%m-%d"),
-                    i.period_end.strftime("%Y-%m-%d"),
-                    i.instructor,
-                    i.qty,
-                    i.unit_price_krw,
-                    i.amount_krw,
                     i.currency,
                     f"{float(i.exchange_rate):.2f}",
                     i.rate_date.strftime("%Y-%m-%d"),
@@ -2576,6 +2587,7 @@ def create_app():
                     i.updated_at.strftime("%Y-%m-%d %H:%M") if i.updated_at else "",
                 ]
             )
+            w.writerow(values)
         data = ("\ufeff" + buf.getvalue()).encode("utf-8")
         return Response(
             data,
@@ -3737,6 +3749,17 @@ def create_app():
             return "Y" if value else "N"
         return value
 
+    def backup_json_value(value):
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value.strftime("%Y-%m-%d %H:%M:%S")
+        if isinstance(value, date):
+            return value.strftime("%Y-%m-%d")
+        if isinstance(value, Decimal):
+            return f"{value:.2f}"
+        return value
+
     def append_sheet(wb, title, headers, rows):
         ws = wb.create_sheet(title)
         ws.append(headers)
@@ -3745,25 +3768,143 @@ def create_app():
         if "Sheet" in wb.sheetnames and len(wb.sheetnames) > 1:
             del wb["Sheet"]
 
-    def sqlite_db_path():
-        uri = Config.SQLALCHEMY_DATABASE_URI or ""
-        if uri.startswith("sqlite:///"):
-            return Path(uri.replace("sqlite:///", "", 1))
-        return INSTANCE_DIR / "pgu_invoices.db"
-
     def model_columns(model, exclude=()):
         skip = set(exclude)
         return [prop.key for prop in class_mapper(model).column_attrs if prop.key not in skip]
 
-    @app.route("/backup")
-    @admin_required
-    def backup():
-        db = Session()
+    def dump_model(wb, db, title, model, exclude=(), extra_headers=(), extra_fn=None):
+        cols = model_columns(model, exclude=exclude)
+        headers = list(cols) + list(extra_headers)
+        rows = []
+        for row in db.query(model).order_by(model.id).all():
+            values = [getattr(row, col) for col in cols]
+            extra = extra_fn(row) if extra_fn else ()
+            rows.append(tuple(values) + tuple(extra))
+        append_sheet(wb, title, headers, rows)
+
+    def build_data_workbook(db):
+        wb = Workbook()
+        dump_model(wb, db, "subsidiaries", Subsidiary, exclude=("emails", "hr_emails"))
+        dump_model(wb, db, "trainings", Training)
+        dump_model(
+            wb,
+            db,
+            "invoices",
+            Invoice,
+            extra_headers=("subsidiary_code", "subsidiary_name_ko", "subsidiary_name_en"),
+            extra_fn=lambda r: (
+                getattr(r.subsidiary, "code", "") or "",
+                getattr(r.subsidiary, "name_ko", "") or "",
+                getattr(r.subsidiary, "name_en", "") or "",
+            ),
+        )
+        dump_model(
+            wb,
+            db,
+            "invoice_items",
+            InvoiceItem,
+            extra_headers=("invoice_no",),
+            extra_fn=lambda r: ((r.invoice.invoice_no if r.invoice else "") or "",),
+        )
+        roster_rows = []
+        for inv in db.query(Invoice).order_by(Invoice.id).all():
+            for person in invoice_roster(inv):
+                roster_rows.append(
+                    (
+                        inv.invoice_no,
+                        inv.year,
+                        inv.half,
+                        person.get("program") or "",
+                        person.get("entity") or "",
+                        person.get("entity_code") or "",
+                        person.get("name") or "",
+                    )
+                )
+        append_sheet(
+            wb,
+            "invoice_roster",
+            ["invoice_no", "year", "half", "program", "entity", "entity_code", "learner_name"],
+            roster_rows,
+        )
+        dump_model(wb, db, "users", User, exclude=("password_hash",))
+        dump_model(wb, db, "audit_logs", AuditLog)
+        hq = load_hq_settings()
+        append_sheet(wb, "hq_settings", ["key", "value"], [(k, hq.get(k, "")) for k in hq.keys()])
+        append_sheet(
+            wb,
+            "periods",
+            ["year", "half"],
+            [(y, h) for y, h in sorted(load_declared_periods())],
+        )
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return buf
+
+    def build_tables_json(db):
+        payload = {
+            "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "omitted": ["subsidiary.emails", "subsidiary.hr_emails", "users.password_hash"],
+            "tables": {},
+        }
+        specs = (
+            ("subsidiaries", Subsidiary, ("emails", "hr_emails")),
+            ("trainings", Training, ()),
+            ("invoices", Invoice, ()),
+            ("invoice_items", InvoiceItem, ()),
+            ("users", User, ("password_hash",)),
+            ("audit_logs", AuditLog, ()),
+        )
+        for name, model, exclude in specs:
+            cols = model_columns(model, exclude=exclude)
+            rows = []
+            for row in db.query(model).order_by(model.id).all():
+                rows.append({col: backup_json_value(getattr(row, col)) for col in cols})
+            payload["tables"][name] = rows
+        payload["hq_settings"] = load_hq_settings()
+        payload["periods"] = [{"year": y, "half": h} for y, h in sorted(load_declared_periods())]
+        return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+    def add_instance_files(zf):
+        pdf_n = ppt_n = 0
+        for name in ("hq_settings.json", "periods.json"):
+            path = INSTANCE_DIR / name
+            if path.exists():
+                zf.write(path, name)
+        if STAMP_PATH.exists():
+            zf.write(STAMP_PATH, f"hq/{STAMP_PATH.name}")
+        if MASTER_JSON.exists():
+            zf.write(MASTER_JSON, MASTER_JSON.name)
+        if PDF_DIR.exists():
+            for path in sorted(PDF_DIR.iterdir()):
+                if path.name.startswith("_") or not path.is_file():
+                    continue
+                if path.suffix.lower() == ".pdf":
+                    zf.write(path, f"invoices_pdf/{path.name}")
+                    pdf_n += 1
+                elif path.suffix.lower() == ".pptx":
+                    zf.write(path, f"invoices_ppt/{path.name}")
+                    ppt_n += 1
+        return pdf_n, ppt_n
+
+    def backup_file_counts():
         pdf_n = 0
         ppt_n = 0
         if PDF_DIR.exists():
             pdf_n = sum(1 for p in PDF_DIR.glob("*.pdf") if not p.name.startswith("_"))
             ppt_n = sum(1 for p in PDF_DIR.glob("*.pptx") if not p.name.startswith("_"))
+        return pdf_n, ppt_n
+
+    def no_store(resp):
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        resp.headers["Pragma"] = "no-cache"
+        return resp
+
+    @app.route("/backup")
+    @admin_required
+    def backup():
+        db = Session()
+        pdf_n, ppt_n = backup_file_counts()
         return render_template(
             "backup.html",
             counts={
@@ -3781,79 +3922,58 @@ def create_app():
             has_master=MASTER_JSON.exists(),
         )
 
+    @app.route("/backup/full")
+    @admin_required
+    def backup_full():
+        db = Session()
+        stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        zip_buf = BytesIO()
+        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(f"PGU_data_{stamp}.xlsx", build_data_workbook(db).getvalue())
+            zf.writestr("data.json", build_tables_json(db))
+            pdf_n, ppt_n = add_instance_files(zf)
+            zf.writestr(
+                "MANIFEST.txt",
+                "\n".join(
+                    [
+                        f"exported_at={stamp}",
+                        f"subsidiaries={db.query(Subsidiary).count()}",
+                        f"trainings={db.query(Training).count()}",
+                        f"invoices={db.query(Invoice).count()}",
+                        f"invoice_items={db.query(InvoiceItem).count()}",
+                        f"users={db.query(User).count()}",
+                        f"logs={db.query(AuditLog).count()}",
+                        f"pdf={pdf_n}",
+                        f"ppt={ppt_n}",
+                        "omitted=subsidiary emails, user password hashes",
+                    ]
+                )
+                + "\n",
+            )
+        zip_buf.seek(0)
+        log_action(
+            db,
+            "backup",
+            stamp,
+            "BACKUP_FULL",
+            f"invoices={db.query(Invoice).count()} pdf={pdf_n} ppt={ppt_n}",
+        )
+        db.commit()
+        return no_store(
+            send_file(
+                zip_buf,
+                as_attachment=True,
+                download_name=f"PGU_backup_{stamp}.zip",
+                mimetype="application/zip",
+            )
+        )
+
     @app.route("/backup/download")
     @admin_required
     def backup_download():
         db = Session()
         stamp = datetime.now().strftime("%Y%m%d_%H%M")
-        wb = Workbook()
-
-        def dump_model(title, model, exclude=(), extra_headers=(), extra_fn=None):
-            cols = model_columns(model, exclude=exclude)
-            headers = list(cols) + list(extra_headers)
-            rows = []
-            for row in db.query(model).order_by(model.id).all():
-                values = [getattr(row, col) for col in cols]
-                extra = extra_fn(row) if extra_fn else ()
-                rows.append(tuple(values) + tuple(extra))
-            append_sheet(wb, title, headers, rows)
-
-        def build_data_workbook():
-            dump_model("subsidiaries", Subsidiary, exclude=("emails", "hr_emails"))
-            dump_model("trainings", Training)
-            dump_model(
-                "invoices",
-                Invoice,
-                extra_headers=("subsidiary_code", "subsidiary_name_ko", "subsidiary_name_en"),
-                extra_fn=lambda r: (
-                    getattr(r.subsidiary, "code", "") or "",
-                    getattr(r.subsidiary, "name_ko", "") or "",
-                    getattr(r.subsidiary, "name_en", "") or "",
-                ),
-            )
-            dump_model(
-                "invoice_items",
-                InvoiceItem,
-                exclude=("learner_roster",),
-                extra_headers=("invoice_no",),
-                extra_fn=lambda r: ((r.invoice.invoice_no if r.invoice else "") or "",),
-            )
-            roster_rows = []
-            for inv in db.query(Invoice).order_by(Invoice.id).all():
-                for person in invoice_roster(inv):
-                    roster_rows.append(
-                        (
-                            inv.invoice_no,
-                            inv.year,
-                            inv.half,
-                            person.get("program") or "",
-                            person.get("entity") or "",
-                            person.get("entity_code") or "",
-                            person.get("name") or "",
-                        )
-                    )
-            append_sheet(
-                wb,
-                "invoice_roster",
-                ["invoice_no", "year", "half", "program", "entity", "entity_code", "learner_name"],
-                roster_rows,
-            )
-            dump_model("users", User, exclude=("password_hash",))
-            dump_model("audit_logs", AuditLog)
-            hq = load_hq_settings()
-            append_sheet(wb, "hq_settings", ["key", "value"], [(k, hq.get(k, "")) for k in hq.keys()])
-            append_sheet(
-                wb,
-                "periods",
-                ["year", "half"],
-                [(y, h) for y, h in sorted(load_declared_periods())],
-            )
-            buf = BytesIO()
-            wb.save(buf)
-            buf.seek(0)
-            return buf
-
-        xlsx_buf = build_data_workbook()
+        xlsx_buf = build_data_workbook(db)
         log_action(
             db,
             "backup",
@@ -3862,15 +3982,14 @@ def create_app():
             f"invoices={db.query(Invoice).count()}",
         )
         db.commit()
-        resp = send_file(
-            xlsx_buf,
-            as_attachment=True,
-            download_name=f"PGU_data_{stamp}.xlsx",
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        return no_store(
+            send_file(
+                xlsx_buf,
+                as_attachment=True,
+                download_name=f"PGU_data_{stamp}.xlsx",
+                mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
         )
-        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
-        resp.headers["Pragma"] = "no-cache"
-        return resp
 
     @app.route("/backup/files")
     @admin_required
@@ -3878,26 +3997,8 @@ def create_app():
         db = Session()
         stamp = datetime.now().strftime("%Y%m%d_%H%M")
         zip_buf = BytesIO()
-        pdf_n = ppt_n = 0
         with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for name in ("hq_settings.json", "periods.json"):
-                path = INSTANCE_DIR / name
-                if path.exists():
-                    zf.write(path, name)
-            if STAMP_PATH.exists():
-                zf.write(STAMP_PATH, f"hq/{STAMP_PATH.name}")
-            if MASTER_JSON.exists():
-                zf.write(MASTER_JSON, MASTER_JSON.name)
-            if PDF_DIR.exists():
-                for path in sorted(PDF_DIR.iterdir()):
-                    if path.name.startswith("_") or not path.is_file():
-                        continue
-                    if path.suffix.lower() == ".pdf":
-                        zf.write(path, f"invoices_pdf/{path.name}")
-                        pdf_n += 1
-                    elif path.suffix.lower() == ".pptx":
-                        zf.write(path, f"invoices_ppt/{path.name}")
-                        ppt_n += 1
+            pdf_n, ppt_n = add_instance_files(zf)
         zip_buf.seek(0)
         log_action(
             db,
@@ -3907,15 +4008,14 @@ def create_app():
             f"pdf={pdf_n} ppt={ppt_n}",
         )
         db.commit()
-        resp = send_file(
-            zip_buf,
-            as_attachment=True,
-            download_name=f"PGU_files_{stamp}.zip",
-            mimetype="application/zip",
+        return no_store(
+            send_file(
+                zip_buf,
+                as_attachment=True,
+                download_name=f"PGU_files_{stamp}.zip",
+                mimetype="application/zip",
+            )
         )
-        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
-        resp.headers["Pragma"] = "no-cache"
-        return resp
 
     return app
 

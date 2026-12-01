@@ -6,6 +6,7 @@
     <h2>{{ t('backup') }}</h2>
   </div>
   <p class="muted">{{ t('backup_help') }}</p>
+  <p class="muted">{{ t('backup_omit') }}</p>
   <div class="table-responsive mb-4">
     <table class="table table-clean">
       <thead>
@@ -26,15 +27,21 @@
       </tbody>
     </table>
   </div>
-  <ul class="muted mb-4">
-    <li>{{ t('backup_excel') }}</li>
-    {% if has_settings %}<li>{{ t('backup_settings') }}</li>{% endif %}
-    {% if has_stamp %}<li>{{ t('backup_stamp') }}</li>{% endif %}
-    {% if has_master %}<li>{{ t('backup_master_json') }}</li>{% endif %}
-    <li>{{ t('backup_pdfs') }}</li>
-  </ul>
+  <div class="backup-hero">
+    <a class="btn btn-navy" href="{{ url_for('backup_full') }}"><i class="bi bi-download"></i> {{ t('backup_full_download') }}</a>
+    <p class="muted mt-2 mb-0">{{ t('backup_full_help') }}</p>
+    <ul class="muted mb-0 mt-3">
+      <li>{{ t('backup_excel') }}</li>
+      <li>{{ t('backup_json') }}</li>
+      {% if has_settings %}<li>{{ t('backup_settings') }}</li>{% endif %}
+      {% if has_stamp %}<li>{{ t('backup_stamp') }}</li>{% endif %}
+      {% if has_master %}<li>{{ t('backup_master_json') }}</li>{% endif %}
+      <li>{{ t('backup_pdfs') }}</li>
+    </ul>
+  </div>
+  <p class="muted">{{ t('backup_split_help') }}</p>
   <div class="d-flex gap-2 flex-wrap">
-    <a class="btn btn-navy" href="{{ url_for('backup_download') }}"><i class="bi bi-file-earmark-excel"></i> {{ t('backup_excel_download') }}</a>
+    <a class="btn btn-outline-navy" href="{{ url_for('backup_download') }}"><i class="bi bi-file-earmark-excel"></i> {{ t('backup_excel_download') }}</a>
     <a class="btn btn-outline-navy" href="{{ url_for('backup_files') }}"><i class="bi bi-file-earmark-zip"></i> {{ t('backup_files_download') }}</a>
   </div>
 </section>

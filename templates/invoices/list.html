@@ -132,7 +132,7 @@
           <th>{{ t('education') }}</th>
           <th>{{ t('period') }}</th>
           <th class="text-end">{{ t('qty') }}</th>
-          <th class="text-end">{{ t('amount_krw') }}</th>
+          {% if show_krw %}<th class="text-end">{{ t('amount_krw') }}</th>{% endif %}
           <th class="text-end">{{ t('amount_usd') }}</th>
           <th>{{ t('status') }}</th>
           <th></th>
@@ -151,7 +151,7 @@
           <td>{{ row.education_name }}</td>
           <td>{{ row.period_start | ymd }} ~ {{ row.period_end | ymd }}</td>
           <td class="text-end">{{ row.qty }}</td>
-          <td class="text-end">{{ row.amount_krw | krw }}</td>
+          {% if show_krw %}<td class="text-end">{{ row.amount_krw | krw }}</td>{% endif %}
           <td class="text-end">
             <div class="fx-amount">{{ row.currency }} {{ row.amount_fx | fx }}</div>
             <div class="tiny">{{ t('rate') }} {{ row.exchange_rate | rate }}</div>
@@ -172,7 +172,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="{% if current_user.role == 'admin' %}10{% else %}9{% endif %}" class="empty">{% if current_user.role == 'admin' %}{{ t('no_data') }}{% else %}{{ t('empty_inbox') }}{% endif %}</td></tr>
+        <tr><td colspan="{% if current_user.role == 'admin' %}10{% else %}8{% endif %}" class="empty">{% if current_user.role == 'admin' %}{{ t('no_data') }}{% else %}{{ t('empty_inbox') }}{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

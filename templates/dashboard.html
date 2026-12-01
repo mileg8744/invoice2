@@ -18,15 +18,17 @@
 </form>
 
 <div class="stat-grid">
+  {% if show_krw %}
   <article class="stat-card">
     <div class="stat-label">{{ t('total_krw') }}</div>
     <div class="stat-value">KRW {{ stats.total_krw | krw }}</div>
     <div class="stat-sub">{{ t('this_period') }} · {{ year }}{% if half %}-{{ '%02d'|format(half) }}{% endif %}</div>
   </article>
+  {% endif %}
   <article class="stat-card">
     <div class="stat-label">{{ t('total_fx') }}</div>
     <div class="stat-value">USD {{ stats.usd | fx }}</div>
-    <div class="stat-sub">EUR {{ stats.eur | fx }} · {{ t('vat_note') }}</div>
+    <div class="stat-sub">EUR {{ stats.eur | fx }} · {{ t('vat_note') }}{% if not show_krw %} · {{ year }}{% if half %}-{{ '%02d'|format(half) }}{% endif %}{% endif %}</div>
   </article>
   <article class="stat-card accent">
     <div class="stat-label">{{ t('ack_status') }}</div>
@@ -35,8 +37,12 @@
   </article>
   <article class="stat-card">
     <div class="stat-label">{{ t('paid_amount') }}</div>
+    {% if show_krw %}
     <div class="stat-value">KRW {{ stats.paid_krw | krw }}</div>
-    <div class="stat-sub">{{ t('issued_count') }} {{ stats.issued_count }}</div>
+    {% else %}
+    <div class="stat-value">USD {{ stats.paid_usd | fx }}</div>
+    {% endif %}
+    <div class="stat-sub">{% if not show_krw %}EUR {{ stats.paid_eur | fx }} · {% endif %}{{ t('issued_count') }} {{ stats.issued_count }}</div>
   </article>
 </div>
 
@@ -87,7 +93,7 @@
           <th>{{ t('invoice_no') }}</th>
           <th>{{ t('subsidiary') }}</th>
           <th>{{ t('education') }}</th>
-          <th class="text-end">{{ t('amount_krw') }}</th>
+          {% if show_krw %}<th class="text-end">{{ t('amount_krw') }}</th>{% endif %}
           <th class="text-end">{{ t('amount_fx') }}</th>
           <th>{{ t('status') }}</th>
         </tr>
@@ -98,12 +104,12 @@
           <td><a href="{{ url_for('invoice_detail', iid=row.id) }}">{{ row.invoice_no }}</a></td>
           <td>{{ row.subsidiary.name_ko or row.subsidiary.name_en }}<div class="tiny">{{ row.billed_name or row.subsidiary.name_en }}</div></td>
           <td>{{ row.education_name }}</td>
-          <td class="text-end">{{ row.amount_krw | krw }}</td>
+          {% if show_krw %}<td class="text-end">{{ row.amount_krw | krw }}</td>{% endif %}
           <td class="text-end">{{ row.currency }} {{ row.amount_fx | fx }}</td>
           <td><span class="badge-status s-{{ row.status }}">{{ status_label(row.status) }}</span></td>
         </tr>
         {% else %}
-        <tr><td colspan="6" class="empty">{{ t('no_data') }}</td></tr>
+        <tr><td colspan="{% if show_krw %}6{% else %}5{% endif %}" class="empty">{{ t('no_data') }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
