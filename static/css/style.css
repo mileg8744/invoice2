@@ -296,9 +296,21 @@ body.hide-krw .krw { display: none !important; }
 
 .period-year { margin-bottom: 22px; }
 .period-year-title { color: var(--navy); font-size: 20px; font-weight: 700; margin: 0 0 12px; }
+.period-add-form {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  background: #fff; border: 1px solid var(--line); border-radius: 14px;
+  padding: 12px 14px; margin-bottom: 18px;
+  box-shadow: 0 8px 24px rgba(0,32,96,.04);
+}
+.period-add-form .form-control,
+.period-add-form .form-select { max-width: 140px; }
+.period-add-form strong { color: var(--navy); }
 .period-grid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
 }
+.period-card-wrap { position: relative; }
+.period-card-remove { position: absolute; top: 10px; right: 10px; z-index: 2; }
+.period-card-wrap .period-card { padding-right: 88px; }
 .period-card {
   display: block; background: #fff; border: 1px solid var(--line); border-radius: 14px;
   padding: 20px 22px; text-decoration: none; color: inherit;
@@ -329,6 +341,12 @@ body.hide-krw .krw { display: none !important; }
 .period-card-simple .period-card-title { margin: 0 0 8px; }
 .period-card-simple .period-card-stats { margin-bottom: 4px; }
 .period-card-simple .period-card-go { margin-top: 8px; }
+.period-card-invoice-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
 .period-back-box {
   display: inline-flex; align-items: center;
   background: #fff; border: 1px solid var(--line); border-radius: 14px;

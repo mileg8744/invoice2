@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 from config import INSTANCE_DIR
 
@@ -18,6 +19,12 @@ def _valid(year, half):
     if year < 2000 or year > 2100 or half not in (1, 2):
         return None
     return year, half
+
+
+def _dump(current):
+    rows = [{"year": y, "half": h} for y, h in sorted(current)]
+    INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
+    PERIODS_PATH.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def load_declared_periods():
@@ -41,6 +48,16 @@ def load_declared_periods():
     return out
 
 
+def ensure_default_periods():
+    current = load_declared_periods()
+    year = date.today().year
+    if any(y == year for y, _h in current):
+        return
+    current.add((year, 1))
+    current.add((year, 2))
+    _dump(current)
+
+
 def save_declared_period(year, half):
     pair = _valid(year, half)
     if not pair:
@@ -49,7 +66,17 @@ def save_declared_period(year, half):
     if pair in current:
         return False
     current.add(pair)
-    rows = [{"year": y, "half": h} for y, h in sorted(current)]
-    INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
-    PERIODS_PATH.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    _dump(current)
+    return True
+
+
+def delete_declared_period(year, half):
+    pair = _valid(year, half)
+    if not pair:
+        return False
+    current = load_declared_periods()
+    if pair not in current:
+        return False
+    current.remove(pair)
+    _dump(current)
     return True

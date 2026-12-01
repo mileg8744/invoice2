@@ -50,7 +50,7 @@ from regions import REGIONS, apply_region, resolve_region
 from entity_types import ENTITY_TYPES, entity_type_label, resolve_entity_type
 from seed import seed_if_empty
 from hq_settings import load_hq_settings, save_hq_settings
-from periods import load_declared_periods
+from periods import delete_declared_period, ensure_default_periods, load_declared_periods, save_declared_period
 from corporation_master import (
     MASTER_JSON,
     contact_emails,
@@ -1615,19 +1615,30 @@ def create_app():
             .all()
         )
 
-    def period_hub_years(db, user):
-        years = {date.today().year}
-        for start, in db.query(Training.start_date).all():
-            if start:
-                years.add(start.year)
-        inv_q = db.query(Invoice.year)
+    def period_hub_slots(db, user):
+        ensure_default_periods()
+        slots = set(load_declared_periods())
+        if user.role == "admin":
+            for start, in db.query(Training.start_date).all():
+                if start:
+                    slots.add((int(start.year), half_from_date(start)))
+        inv_q = db.query(Invoice.year, Invoice.half)
         if user.role != "admin":
             inv_q = inv_q.filter(Invoice.subsidiary_id == user.subsidiary_id)
-        for (y,) in inv_q.all():
-            if y:
-                years.add(int(y))
-        years.update(y for y, _h in load_declared_periods())
-        return sorted(years, reverse=True)
+        for y, h in inv_q.all():
+            pair = None
+            try:
+                if y and int(h) in (1, 2):
+                    pair = (int(y), int(h))
+            except (TypeError, ValueError):
+                pair = None
+            if pair:
+                slots.add(pair)
+        return sorted(slots, key=lambda item: (-item[0], item[1]))
+
+    def period_hub_back(kind=None):
+        nxt = (kind or request.form.get("next") or request.args.get("next") or "").strip()
+        return url_for("trainings" if nxt == "trainings" else "invoices")
 
     def period_card_stats(db, user, year, half):
         trains = trainings_for_period(db, year, half)
@@ -1648,6 +1659,8 @@ def create_app():
             "training_count": len(trains),
             "learner_count": sum(training_headcount(tr) for tr in trains),
             "invoice_count": len(invoices),
+            "issued_count": sum(1 for i in invoices if i.status == "issued"),
+            "acknowledged_count": sum(1 for i in invoices if i.status == "acknowledged"),
             "total_krw": sum((i.amount_krw or 0) for i in non_draft),
             "usd": sum(float(i.amount_fx or 0) for i in non_draft if i.currency == "USD"),
             "eur": sum(float(i.amount_fx or 0) for i in non_draft if i.currency == "EUR"),
@@ -1665,12 +1678,16 @@ def create_app():
         db = Session()
         user = current_user()
         year_groups = []
-        for year in period_hub_years(db, user):
+        grouped = {}
+        for year, half in period_hub_slots(db, user):
+            grouped.setdefault(year, []).append(half)
+        for year in sorted(grouped, reverse=True):
             cards = []
-            for half in (1, 2):
+            for half in grouped[year]:
                 stats = period_card_stats(db, user, year, half)
                 cards.append(
                     {
+                        "year": year,
                         "half": half,
                         "label": period_label(year, half),
                         "url": url_for("trainings_period" if kind == "trainings" else "invoices_period", year=year, half=half),
@@ -1694,7 +1711,45 @@ def create_app():
             ),
             year_groups=year_groups,
             unassigned_count=unassigned_invoice_count(db, user),
+            default_year=date.today().year,
         )
+
+    @app.route("/periods", methods=["POST"])
+    @admin_required
+    def period_create():
+        back = period_hub_back()
+        year = request.form.get("year", type=int)
+        half = request.form.get("half", type=int)
+        if year is None or half not in (1, 2) or year < 2000 or year > 2100:
+            flash(t("period_add_invalid"), "danger")
+            return redirect(back)
+        db = Session()
+        if (year, half) in set(period_hub_slots(db, current_user())):
+            flash(t("period_add_exists"), "warning")
+            return redirect(back)
+        if not save_declared_period(year, half):
+            flash(t("period_add_exists"), "warning")
+            return redirect(back)
+        log_action(db, "period", f"{year}-H{half}", "PERIOD_CREATE", "")
+        db.commit()
+        flash(t("period_add_ok"), "success")
+        return redirect(back)
+
+    @app.route("/periods/<int:year>/h<int:half>/delete", methods=["POST"])
+    @admin_required
+    def period_delete(year, half):
+        back = period_hub_back()
+        year, half = parse_period_pair(year, half)
+        db = Session()
+        stats = period_card_stats(db, current_user(), year, half)
+        if stats["training_count"] or stats["invoice_count"]:
+            flash(t("period_delete_has_data"), "danger")
+            return redirect(back)
+        delete_declared_period(year, half)
+        log_action(db, "period", f"{year}-H{half}", "PERIOD_DELETE", "")
+        db.commit()
+        flash(t("period_delete_ok"), "success")
+        return redirect(back)
 
     def period_participation(db, trainings):
         subs = {row.code.upper(): row for row in db.query(Subsidiary).all()}
