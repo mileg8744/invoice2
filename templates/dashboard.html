@@ -17,7 +17,7 @@
   <span class="muted">{{ t('overview_help') }}</span>
 </form>
 
-<div class="stat-grid">
+<div class="stat-grid{% if current_user.role != 'admin' %} stat-grid-corp{% endif %}">
   {% if show_krw %}
   <article class="stat-card">
     <div class="stat-label">{{ t('total_krw') }}</div>
@@ -30,6 +30,7 @@
     <div class="stat-value">USD {{ stats.usd | fx }}</div>
     <div class="stat-sub">EUR {{ stats.eur | fx }} · {{ t('vat_note') }}{% if not show_krw %} · {{ year }}{% if half %}-{{ '%02d'|format(half) }}{% endif %}{% endif %}</div>
   </article>
+  {% if current_user.role == 'admin' %}
   <article class="stat-card accent">
     <div class="stat-label">{{ t('ack_status') }}</div>
     <div class="stat-value">{{ stats.ack_entities }} <span class="slash">/</span> {{ stats.pending_entities }}</div>
@@ -37,15 +38,13 @@
   </article>
   <article class="stat-card">
     <div class="stat-label">{{ t('paid_amount') }}</div>
-    {% if show_krw %}
     <div class="stat-value">KRW {{ stats.paid_krw | krw }}</div>
-    {% else %}
-    <div class="stat-value">USD {{ stats.paid_usd | fx }}</div>
-    {% endif %}
-    <div class="stat-sub">{% if not show_krw %}EUR {{ stats.paid_eur | fx }} · {% endif %}{{ t('issued_count') }} {{ stats.issued_count }}</div>
+    <div class="stat-sub">{{ t('issued_count') }} {{ stats.issued_count }}</div>
   </article>
+  {% endif %}
 </div>
 
+{% if current_user.role == 'admin' %}
 <div class="two-col">
   <section class="card-panel">
     <div class="section-head">
@@ -63,9 +62,7 @@
   <section class="card-panel">
     <div class="section-head">
       <h2>{{ t('status') }}</h2>
-      {% if current_user.role == 'admin' %}
       <a class="btn btn-sm btn-navy" href="{% if half %}{{ url_for('invoice_new_period', year=year, half=half) }}{% else %}{{ url_for('invoice_new') }}{% endif %}">{{ t('quick_create') }}</a>
-      {% endif %}
     </div>
     <div class="status-tiles">
       {% for key in ['draft','issued','acknowledged','paid'] %}
@@ -80,6 +77,7 @@
     </div>
   </section>
 </div>
+{% endif %}
 
 <section class="card-panel">
   <div class="section-head">

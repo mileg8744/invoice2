@@ -136,6 +136,7 @@ html.sidebar-collapsed .sidebar-restore-tab { display: inline-flex; }
   padding: 18px 20px; box-shadow: 0 8px 24px rgba(0,32,96,.04);
 }
 .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+.stat-grid-corp { grid-template-columns: minmax(240px, 360px); }
 .stat-card {
   background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
   box-shadow: 0 8px 20px rgba(0,32,96,.04); position: relative; overflow: hidden;
@@ -309,6 +310,9 @@ body.hide-krw .krw { display: none !important; }
 .period-card-title { color: var(--navy); font-size: 22px; font-weight: 700; margin: 6px 0 12px; }
 .period-card-stats { color: var(--ink); font-size: 14px; line-height: 1.6; }
 .period-card-go { display: inline-block; margin-top: 14px; color: var(--navy); font-weight: 700; font-size: 13px; }
+.period-card-simple { min-height: 0; }
+.period-card-simple .period-card-title { margin-bottom: 8px; }
+.period-card-simple .period-card-go { margin-top: 8px; }
 .period-back-box {
   display: inline-flex; align-items: center;
   background: #fff; border: 1px solid var(--line); border-radius: 14px;

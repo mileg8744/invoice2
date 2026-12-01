@@ -1701,7 +1701,15 @@ def create_app():
             "periods/hub.html",
             kind=kind,
             page_label=t("trainings") if kind == "trainings" else (t("invoices") if user.role == "admin" else t("inbox")),
-            hub_help=t("period_hub_help_trainings" if kind == "trainings" else "period_hub_help_invoices"),
+            hub_help=t(
+                "period_hub_help_trainings"
+                if kind == "trainings"
+                else (
+                    "period_hub_help_invoices"
+                    if user.role == "admin"
+                    else "period_hub_help_invoices_corp"
+                )
+            ),
             year_groups=year_groups,
             unassigned_count=unassigned_invoice_count(db, user),
         )
