@@ -311,7 +311,8 @@ body.hide-krw .krw { display: none !important; }
 .period-card-stats { color: var(--ink); font-size: 14px; line-height: 1.6; }
 .period-card-go { display: inline-block; margin-top: 14px; color: var(--navy); font-weight: 700; font-size: 13px; }
 .period-card-simple { min-height: 0; }
-.period-card-simple .period-card-title { margin-bottom: 8px; }
+.period-card-simple .period-card-title { margin: 0 0 8px; }
+.period-card-simple .period-card-stats { margin-bottom: 4px; }
 .period-card-simple .period-card-go { margin-top: 8px; }
 .period-back-box {
   display: inline-flex; align-items: center;

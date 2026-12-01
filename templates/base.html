@@ -37,10 +37,10 @@
     </div>
     <nav class="side-nav">
       <div class="nav-label">{% if current_user.role == 'admin' %}{{ t('sidebar_admin') }}{% else %}{{ t('sidebar_corp') }}{% endif %}</div>
+      {% if current_user.role == 'admin' %}
       <a class="nav-item {% if request.endpoint == 'dashboard' %}active{% endif %}" href="{{ url_for('dashboard') }}">
         <i class="bi bi-grid-1x2"></i> {{ t('dashboard') }}
       </a>
-      {% if current_user.role == 'admin' %}
       <a class="nav-item {% if request.endpoint and 'training' in request.endpoint %}active{% endif %}" href="{{ url_for('trainings') }}">
         <i class="bi bi-mortarboard"></i> {{ t('trainings') }}
       </a>

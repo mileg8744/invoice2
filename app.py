@@ -272,6 +272,10 @@ def create_app():
 
         return wrapper
 
+    def home_endpoint(user=None):
+        u = user or current_user()
+        return "dashboard" if u and u.role == "admin" else "invoices"
+
     def admin_required(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
@@ -280,7 +284,7 @@ def create_app():
                 return redirect(url_for("login"))
             if user.role != "admin":
                 flash(t("no_permission"), "danger")
-                return redirect(url_for("dashboard"))
+                return redirect(url_for(home_endpoint(user)))
             return fn(*args, **kwargs)
 
         return wrapper
@@ -959,12 +963,12 @@ def create_app():
     @app.route("/lang/<code>")
     def lang(code):
         session["lang"] = "en" if code == "en" else "ko"
-        return redirect(request.referrer or url_for("dashboard"))
+        return redirect(request.referrer or url_for(home_endpoint()))
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if current_user():
-            return redirect(url_for("dashboard"))
+            return redirect(url_for(home_endpoint()))
         if request.method == "POST":
             db = Session()
             username = (request.form.get("username") or "").strip()
@@ -982,7 +986,7 @@ def create_app():
             db.commit()
             if user.must_change_password:
                 return redirect(url_for("change_password"))
-            return redirect(url_for("dashboard"))
+            return redirect(url_for(home_endpoint(user)))
         return render_template("login.html")
 
     @app.route("/logout")
@@ -1014,19 +1018,21 @@ def create_app():
                 log_action(db, "user", user.id, "PASSWORD_CHANGE", user.username)
                 db.commit()
                 flash(t("pw_changed"), "success")
-                return redirect(url_for("dashboard"))
+                return redirect(url_for(home_endpoint(user)))
         return render_template("change_password.html", forced=user.must_change_password)
 
     @app.route("/")
     @login_required
     def home():
-        return redirect(url_for("dashboard"))
+        return redirect(url_for(home_endpoint()))
 
     @app.route("/dashboard")
     @login_required
     def dashboard():
         db = Session()
         user = current_user()
+        if user.role != "admin":
+            return redirect(url_for("invoices"))
         year = request.args.get("year", type=int) or date.today().year
         if "half" in request.args:
             half = request.args.get("half", type=int)
@@ -1584,7 +1590,7 @@ def create_app():
         user = current_user()
         if user.role != "subsidiary" or not user.subsidiary_id:
             flash(t("no_permission"), "danger")
-            return redirect(url_for("dashboard"))
+            return redirect(url_for(home_endpoint(user)))
         db = Session()
         row = db.get(Subsidiary, user.subsidiary_id)
         if request.method == "POST":
