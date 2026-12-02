@@ -83,6 +83,18 @@
     </label>
     <p class="muted mt-1 mb-0">{{ t('attach_ppt_hint') }}</p>
   </div>
+  <div class="mb-3">
+    <div class="form-label">{{ t('pdf_pack') }}</div>
+    <label class="dl-bank-opt me-3">
+      <input type="radio" name="pdf_pack" value="combined" {% if pdf_pack != 'separate' %}checked{% endif %}>
+      {{ t('pdf_pack_combined') }}
+    </label>
+    <label class="dl-bank-opt">
+      <input type="radio" name="pdf_pack" value="separate" {% if pdf_pack == 'separate' %}checked{% endif %}>
+      {{ t('pdf_pack_separate') }}
+    </label>
+    <p class="muted mt-1 mb-0">{{ t('pdf_pack_hint') }}</p>
+  </div>
   {% endif %}
   <div class="mb-3">
     <label class="form-label" for="mail-subject">{{ t('mail_subject') }}</label>

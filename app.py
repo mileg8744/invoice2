@@ -670,6 +670,7 @@ def create_app():
             include_bank=parse_show_bank(),
             attach_pdf=attach_pdf,
             attach_ppt=attach_ppt,
+            pdf_pack=parse_pdf_pack(),
         )
 
     EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
@@ -764,6 +765,12 @@ def create_app():
                 attach_pdf = True
             return attach_pdf, attach_ppt
         return True, False
+
+    def parse_pdf_pack():
+        raw = (request.form.get("pdf_pack") or "").strip()
+        if raw in ("combined", "separate"):
+            return raw
+        return "combined"
 
     def rebuild_pdf(invoice, show_bank=None):
         if show_bank is None:
@@ -1828,7 +1835,7 @@ def create_app():
         row.end_date = _as_date(form.get("end_date"))
         row.instructor = (form.get("instructor") or "").strip()
         row.unit_price_krw = _as_money(form.get("unit_price_krw"))
-        row.learners = (form.get("learners") or "").strip()
+        row.learners = normalize_training_learners(form.get("learners") or "")
         if not row.learners:
             raise RuntimeError("learners_required")
         raw_session = form.get("session_no")
@@ -1864,7 +1871,7 @@ def create_app():
             unit_price_krw=src.unit_price_krw or 0,
             learner_count=int(src.learner_count or 0),
             session_no=int(src.session_no or 0),
-            learners=src.learners or "",
+            learners=normalize_training_learners(src.learners or ""),
         )
 
     def assert_training_period(row, year, half):
@@ -1972,6 +1979,21 @@ def create_app():
             grouped.setdefault(code, [])
             grouped[code].append({"name": name, "email": email})
         return grouped, unknown
+
+    def normalize_training_learners(raw):
+        lines = []
+        for line in str(raw or "").replace("\r", "").splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            code, name, _email = parse_person(text)
+            if code and name:
+                lines.append(f"{code}, {name}")
+            elif code or name:
+                lines.append(code or name)
+            else:
+                lines.append(text)
+        return "\n".join(lines)
 
     def learners_by_code_map(training):
         grouped, _ = parse_training_learners(getattr(training, "learners", "") or "")
@@ -2293,6 +2315,7 @@ def create_app():
                 flash(t("required"), "danger")
         extras = training_form_extras(db)
         extras.update(training_form_dates(year, half))
+        extras["learners_text"] = normalize_training_learners(request.form.get("learners") or "")
         return render_template("trainings/form.html", row=None, **ctx, **extras)
 
     @app.route("/trainings/<int:tid>/edit", methods=["GET", "POST"])
@@ -2332,6 +2355,9 @@ def create_app():
                 flash(t("required"), "danger")
         extras = training_form_extras(db, row)
         extras.update(training_form_dates(year, half, row))
+        extras["learners_text"] = normalize_training_learners(
+            request.form.get("learners") if request.method == "POST" else (row.learners or "")
+        )
         return render_template("trainings/form.html", row=row, **ctx, **extras)
 
     @app.route("/trainings/<int:tid>/copy", methods=["POST"], endpoint="training_copy")
@@ -2432,8 +2458,8 @@ def create_app():
         wb = Workbook()
         ws = wb.active
         ws.title = "learners"
-        ws.append(["법인코드", "학습자 이름", "이메일"])
-        ws.append(["02VN01", "Nguyen Van A", "nguyen@company.com"])
+        ws.append(["법인코드", "학습자 이름"])
+        ws.append(["02VN01", "Nguyen Van A"])
         bio = BytesIO()
         wb.save(bio)
         bio.seek(0)
@@ -2480,13 +2506,12 @@ def create_app():
         for item in table:
             code = str(norm_key(item, "법인코드", "code", "subsidiary_code")).strip().upper()
             name = str(norm_key(item, "학습자 이름", "learner_name", "name")).strip()
-            email = str(norm_key(item, "이메일", "email")).strip()
             if not (code or name):
                 continue
-            bits = [part for part in (code, name, email) if part]
+            bits = [part for part in (code, name) if part]
             existing.append(", ".join(bits))
             added += 1
-        row.learners = "\n".join(existing)
+        row.learners = normalize_training_learners("\n".join(existing))
         grouped, unknown = parse_training_learners(row.learners)
         row.learner_count = sum(len(people) for people in grouped.values()) + len(unknown)
         row.updated_at = utcnow()
@@ -3410,6 +3435,7 @@ def create_app():
         body_text = request.form.get("mail_body")
         show_bank = parse_show_bank()
         attach_pdf, attach_ppt = parse_attach_formats()
+        pdf_pack = parse_pdf_pack()
         smtp_retry_errors = {
             "smtp_timeout",
             "smtp_connect_failed",
@@ -3419,40 +3445,77 @@ def create_app():
         }
         try:
             paths = []
+            path_rows = []
             for row in rows:
                 try:
-                    paths.append(rebuild_pdf(row, show_bank=show_bank))
+                    path = rebuild_pdf(row, show_bank=show_bank)
+                    paths.append(path)
+                    path_rows.append((row, path))
                 except Exception:
                     log_action(db, "invoice", row.invoice_no, "HQ_COPY", "pdf_rebuild_failed")
-            merged_pdf = merge_pdf_files(paths)
-            if not merged_pdf:
+            if not paths:
                 flash(t("hq_bulk_fail"), "danger")
                 db.commit()
                 return redirect(back)
             stamp = date.today().strftime("%Y%m%d")
             extra_files = []
             mail_limit = 6 * 1024 * 1024
-            if attach_ppt and (len(paths) > 10 or len(merged_pdf) > 2_500_000):
+            merged_pdf = b""
+            need_merged = pdf_pack != "separate" or attach_ppt or not attach_pdf
+            if need_merged:
+                merged_pdf = merge_pdf_files(paths)
+                if not merged_pdf:
+                    flash(t("hq_bulk_fail"), "danger")
+                    db.commit()
+                    return redirect(back)
+            pdf_bytes = None
+            if attach_pdf and pdf_pack == "separate":
+                extra_files = [(path.read_bytes(), f"{row.invoice_no}.pdf") for row, path in path_rows]
+                total = sum(len(item[0] or b"") for item in extra_files)
+                if total > mail_limit or len(extra_files) > 40:
+                    flash(t("pdf_pack_separate_too_large"), "info")
+                    extra_files = []
+                    pdf_pack = "combined"
+                    if not merged_pdf:
+                        merged_pdf = merge_pdf_files(paths)
+                    pdf_bytes = merged_pdf
+            elif attach_pdf:
+                if not merged_pdf:
+                    merged_pdf = merge_pdf_files(paths)
+                pdf_bytes = merged_pdf
+            if attach_ppt and (len(paths) > 10 or len(merged_pdf or b"") > 2_500_000):
                 flash(t("hq_bulk_ppt_mail_skip"), "info")
                 attach_ppt = False
-                attach_pdf = True
+                if not pdf_bytes and not extra_files:
+                    attach_pdf = True
+                    if not merged_pdf:
+                        merged_pdf = merge_pdf_files(paths)
+                    pdf_bytes = merged_pdf
             if attach_ppt:
                 try:
+                    if not merged_pdf:
+                        merged_pdf = merge_pdf_files(paths)
                     ppt_path = PDF_DIR / f"PGU_invoices_{stamp}.pptx"
                     pdf_bytes_to_pptx(merged_pdf, ppt_path)
                     ppt_bytes = ppt_path.read_bytes()
-                    if len(merged_pdf) + len(ppt_bytes) > mail_limit:
+                    attached_pdf = len(pdf_bytes or b"") + sum(len(item[0] or b"") for item in extra_files)
+                    if attached_pdf + len(ppt_bytes) > mail_limit:
                         raise ValueError("ppt too large")
                     extra_files.append((ppt_bytes, f"PGU_invoices_{stamp}.pptx"))
                 except Exception:
                     log_action(db, "invoice", "HQ_COPY", "HQ_COPY", "ppt_build_failed")
                     flash(t("hq_bulk_ppt_mail_skip"), "warning")
-                    attach_pdf = True
-            pdf_bytes = merged_pdf if attach_pdf or not extra_files else None
+                    if not pdf_bytes and not extra_files:
+                        attach_pdf = True
+                        pdf_bytes = merged_pdf
             if not pdf_bytes and not extra_files:
+                if not merged_pdf:
+                    merged_pdf = merge_pdf_files(paths)
                 pdf_bytes = merged_pdf
             if (len(pdf_bytes or b"") + sum(len(item[0] or b"") for item in extra_files)) > mail_limit:
                 extra_files = []
+                if not merged_pdf:
+                    merged_pdf = merge_pdf_files(paths)
                 pdf_bytes = merged_pdf
                 flash(t("hq_bulk_ppt_mail_skip"), "info")
             pdf_name = f"PGU_invoices_{stamp}.pdf"
@@ -3473,6 +3536,8 @@ def create_app():
             ):
                 flash(t("hq_bulk_ppt_mail_skip"), "warning")
                 extra_files = []
+                if not merged_pdf:
+                    merged_pdf = merge_pdf_files(paths)
                 pdf_bytes = merged_pdf
                 mail = send_combined_pdf_email(
                     invoices=rows,
@@ -3497,7 +3562,7 @@ def create_app():
             "invoice",
             "HQ_COPY",
             "HQ_COPY" if mail.get("ok") else "HQ_COPY_FAIL",
-            f"combined={len(rows)};pdf={int(bool(pdf_bytes))};ppt={int(bool(extra_files))};{mail_audit_detail(mail)}",
+            f"pack={pdf_pack};n={len(rows)};pdf={int(bool(pdf_bytes))};files={len(extra_files)};{mail_audit_detail(mail)}",
         )
         db.commit()
         return redirect(back)

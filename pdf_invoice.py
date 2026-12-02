@@ -67,6 +67,18 @@ def _wrap_width(text, font, size, max_w):
     if not raw:
         return [""]
     lines = []
+
+    def flush_long(token):
+        chunk = ""
+        for ch in token:
+            trial = chunk + ch
+            if chunk and _width(trial, font, size) > max_w:
+                lines.append(chunk)
+                chunk = ch
+            else:
+                chunk = trial
+        return chunk
+
     for para in raw.split("\n"):
         words = para.split()
         if not words:
@@ -74,6 +86,12 @@ def _wrap_width(text, font, size, max_w):
             continue
         cur = ""
         for word in words:
+            if _width(word, font, size) > max_w:
+                if cur:
+                    lines.append(cur)
+                    cur = ""
+                cur = flush_long(word)
+                continue
             trial = (cur + " " + word).strip()
             if _width(trial, font, size) <= max_w or not cur:
                 cur = trial
@@ -82,6 +100,18 @@ def _wrap_width(text, font, size, max_w):
                 cur = word
         if cur:
             lines.append(cur)
+    return lines or [""]
+
+
+def _wrap_slash_or_width(text, font, size, max_w):
+    raw = str(text or "").strip()
+    if " / " not in raw:
+        return _wrap_width(raw, font, size, max_w)
+    parts = [p.strip() for p in raw.split(" / ") if p.strip()]
+    lines = []
+    for i, part in enumerate(parts):
+        chunk = f"{part} /" if i < len(parts) - 1 else part
+        lines.extend(_wrap_width(chunk, font, size, max_w))
     return lines or [""]
 
 
@@ -307,13 +337,6 @@ def generate_invoice_pdf(invoice, output_path: Path, show_bank: bool = True) -> 
     box_h = 22 * mm
     bank_block_h = 3.2 * mm + box_h + 10 * mm
     if show_bank:
-        c.setFillColor(NAVY)
-        c.setFont(FONT_BOLD, 8.5)
-        c.drawString(margin, y, "WIRE TRANSFER PROTOCOL")
-        bank_y = y - 3.2 * mm
-        c.setFillColor(BAND)
-        c.roundRect(margin, bank_y - box_h, content_w, box_h, 1.5, fill=1, stroke=0)
-
         left_bank = [
             ("BANK", Config.BANK_NAME),
             ("BRANCH", Config.BANK_BRANCH),
@@ -323,23 +346,63 @@ def generate_invoice_pdf(invoice, output_path: Path, show_bank: bool = True) -> 
             ("ACCOUNT NO.", Config.BANK_ACCOUNT_NO),
             ("SWIFT CODE", Config.BANK_SWIFT),
         ]
-        row_gap = 6.2 * mm
-        for i, (label, value) in enumerate(left_bank):
-            yy = bank_y - 5.4 * mm - i * row_gap
-            c.setFillColor(MUTED)
-            c.setFont(FONT, 6.8)
-            c.drawString(margin + 4 * mm, yy, label)
-            c.setFillColor(NAVY)
-            c.setFont(FONT_BOLD, 8.5)
-            c.drawString(margin + 32 * mm, yy, value or "")
-        for i, (label, value) in enumerate(right_bank):
-            yy = bank_y - 5.4 * mm - i * row_gap
-            c.setFillColor(MUTED)
-            c.setFont(FONT, 6.8)
-            c.drawString(margin + content_w / 2 + 4 * mm, yy, label)
-            c.setFillColor(NAVY)
-            c.setFont(FONT_BOLD, 8.5)
-            c.drawString(margin + content_w / 2 + 32 * mm, yy, value or "")
+        col_w = content_w / 2
+        label_col = 32 * mm
+        col_pad = 4 * mm
+        value_size = 8.5
+        line_h = 3.5 * mm
+        field_gap = 2.0 * mm
+        top_pad = 5.0 * mm
+        bottom_pad = 3.4 * mm
+        val_w = col_w - label_col - col_pad - 2 * mm
+
+        def pack_fields(items):
+            packed = []
+            for label, value in items:
+                wrap = _wrap_slash_or_width if label in {"BANK", "ACCOUNT NO."} else _wrap_width
+                packed.append((label, wrap(value or "", FONT_BOLD, value_size, val_w)))
+            return packed
+
+        left_packed = pack_fields(left_bank)
+        right_packed = pack_fields(right_bank)
+
+        def stack_h(packed):
+            total = 0
+            for i, (_, lines) in enumerate(packed):
+                total += max(1, len(lines)) * line_h
+                if i < len(packed) - 1:
+                    total += field_gap
+            return total
+
+        box_h = max(22 * mm, stack_h(left_packed), stack_h(right_packed)) + top_pad + bottom_pad
+        bank_block_h = 3.2 * mm + box_h + 10 * mm
+        if y - bank_block_h - 38 * mm < 18 * mm:
+            c.showPage()
+            y = height - 16 * mm
+
+        c.setFillColor(NAVY)
+        c.setFont(FONT_BOLD, 8.5)
+        c.drawString(margin, y, "WIRE TRANSFER PROTOCOL")
+        bank_y = y - 3.2 * mm
+        c.setFillColor(BAND)
+        c.roundRect(margin, bank_y - box_h, content_w, box_h, 1.5, fill=1, stroke=0)
+
+        def draw_bank_col(origin_x, packed):
+            yy = bank_y - top_pad
+            for label, lines in packed:
+                c.setFillColor(MUTED)
+                c.setFont(FONT, 6.8)
+                c.drawString(origin_x + col_pad, yy, label)
+                c.setFillColor(NAVY)
+                c.setFont(FONT_BOLD, value_size)
+                ly = yy
+                for line in lines:
+                    c.drawString(origin_x + label_col, ly, line)
+                    ly -= line_h
+                yy = ly - field_gap
+
+        draw_bank_col(margin, left_packed)
+        draw_bank_col(margin + col_w, right_packed)
 
     y -= bank_block_h
     sig_x = width - margin - 58 * mm
